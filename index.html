@@ -161,7 +161,7 @@ th{color:var(--mut);font-weight:600}
 <header id="hdr" data-state="idle">
   <div class="logo" id="logo" title="Study Saathi">
     <svg viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0f766e"/><path d="M10 32c6-10 14-15 22-15s16 5 22 15c-6 10-14 15-22 15S16 42 10 32z" fill="none" stroke="#fff" stroke-width="5"/><circle cx="32" cy="32" r="7" fill="#fff"/></svg>
-    <div><h1>Study Saathi</h1><small>Aapka offline AI padhai saathi</small></div>
+    <div><h1>Study Saathi</h1><small>Your offline AI study partner</small></div>
   </div>
   <span class="pill"><span class="dot"></span><span id="statusTxt">READY</span></span>
   <span class="engine" id="engineTxt">AI engine: loading…</span>
@@ -359,7 +359,7 @@ function download(data, name, type){ const a=document.createElement('a'); a.href
 /* ======================= OWNER SETTINGS (users cannot change) ======================= */
 const DEF = {
   // timings (seconds)
-  phoneSec:5, sleepSec:3, sleepReadSec:4, turnAwaySec:8, severeSec:6, headDownSec:5, awaySec:10, lookWarnSec:8, lookSec:15, playSec:6, talkSec:6,
+  phoneSec:5, sleepSec:5, sleepReadSec:7, turnAwaySec:7, severeSec:9, headDownSec:5, awaySec:7, lookWarnSec:5, lookSec:7, playSec:5, talkSec:6,
   // angles & thresholds
   yawDeg:25, pitchUpDeg:15, phoneDownDeg:12, phoneYawDeg:20, gazeOff:0.5, phoneMinScore:0.30, phoneP:0.55,
   closedThr:0.55, perclosThr:15, yawnJaw:0.55, darkLevel:40,
@@ -374,13 +374,13 @@ const DEF = {
   // user permissions
   allowTimerEdit:true, allowCamera:true, allowMute:true, allowCalibrate:true, allowHistoryClear:false, allowPause:true,
   // messages (banner / voice)
-  msg_phone:'📱 Phone side mein rakh do — padhai pe focus!', say_phone:'Phone side mein rakh do. Padhai pe focus karo.',
-  msg_sleep:'😴 Aankhein band ho rahi hain! Uth ke paani piyo.', say_sleep:'Jaago! Aankhein band ho rahi hain.',
-  msg_drowsy:'🥱 Thakaan lag rahi hai — 5 minute ka break le lo?', say_drowsy:'Thakaan lag rahi hai. Chhota sa break le lo.',
-  msg_away:'🚶 Aap seat pe nahi ho — timer paused.', say_away:'Aap seat pe nahi ho. Wapas aao.',
-  msg_look:'👀 Idhar-udhar nahi — focus wapas kitaab pe!', say_look:'Idhar udhar nahi. Focus wapas kitaab pe.',
-  msg_play:'⚽ Khelna baad mein, pehle padhai!', say_play:'Khelna baad mein. Pehle padhai.',
-  msg_talk:'🗣️ Baatein baad mein — focus!', say_talk:'Baatein baad mein. Focus karo.',
+  msg_phone:'📱 Put your phone away — focus on your studies!', say_phone:'Please put your phone away and focus on your studies.',
+  msg_sleep:'😴 Wake up! Your eyes are closing.', say_sleep:'Wake up! Your eyes are closing. Please stay focused.',
+  msg_drowsy:'🥱 You look tired — take a 5-minute break?', say_drowsy:'You look tired. Take a short break.',
+  msg_away:'🚶 You left your seat — timer paused.', say_away:'You are away from your desk. Please come back to study.',
+  msg_look:'👀 Stay focused — eyes back on your work!', say_look:'You are distracted. Please focus on your studies.',
+  msg_play:'⚽ Play later — study first!', say_play:'Play later. Study first.',
+  msg_talk:'🗣️ Talk later — focus!', say_talk:'Please stop talking and focus.',
   // owner broadcast
   notice:'', remoteUrl:''
 };
@@ -430,7 +430,7 @@ function alarm(){ if(!CFG.timerBeep) return; for(let r=0;r<3;r++) for(let i=0;i<
 function say(text){
   if(muted()||!CFG.voice||!text||!('speechSynthesis' in window)) return;
   try{ speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(text); const vs=speechSynthesis.getVoices();
-    const v=vs.find(v=>/hi[-_]IN/i.test(v.lang)&&v.localService)||vs.find(v=>/en[-_]IN/i.test(v.lang)&&v.localService)||vs.find(v=>v.localService&&/^en/i.test(v.lang));
+    const v=vs.find(v=>/en[-_]IN/i.test(v.lang)&&v.localService)||vs.find(v=>/en[-_](US|GB)/i.test(v.lang)&&v.localService)||vs.find(v=>/^en/i.test(v.lang)); u.lang=v?v.lang:'en-US';
     if(v) u.voice=v; u.rate=1; speechSynthesis.speak(u); }catch(e){}
 }
 
@@ -553,7 +553,7 @@ function endSession(){
     const hist=store.get('history',[]);
     hist.unshift({start:s.start,end:Date.now(),label:s.label||PREF.label||'',active:Math.round(s.active),focus:Math.round(s.focus),score:focusScore(s),alerts:s.alerts,atime:s.atime,drowsy:s.drowsy,yawns:s.yawns,events:s.events.slice(0,60)});
     store.set('history',hist.slice(0,300));
-    const msg=`Session saved ✓ Focus ${fmtMin(s.focus)} · Score ${focusScore(s)}%`; toast(msg,5000); say(`Session khatam. Focus ${Math.round(s.focus/60)} minute.`);
+    const msg=`Session saved ✓ Focus ${fmtMin(s.focus)} · Score ${focusScore(s)}%`; toast(msg,5000); say(`Session ended. You focused for ${Math.round(s.focus/60)} minutes.`);
     if(M.foot) M.foot.textContent=msg;
   }
   logEvent('info','Session ended'); S.session=null; renderHistory(); render();
@@ -914,8 +914,8 @@ function nextPhase(auto){
 function timerTick(){
   if(!T.running||T.mode==='stopwatch') return;
   if(timerMs()<=0){ T.base=0; T.running=false; alarm();
-    if(T.mode==='pomodoro'){ say(T.phase==='focus'?'Bahut badhiya! Ab break le lo.':'Break khatam. Wapas padhai shuru.'); nextPhase(true); }
-    else { say('Time pura ho gaya.'); toast('⏰ Time is up!',4000); logEvent('info','Timer finished'); render(); } }
+    if(T.mode==='pomodoro'){ say(T.phase==='focus'?'Great work! Time for a break.':'Break is over. Back to study.'); nextPhase(true); }
+    else { say('Time is up.'); toast('⏰ Time is up!',4000); logEvent('info','Timer finished'); render(); } }
 }
 
 /* ======================= Rendering ======================= */
@@ -967,7 +967,7 @@ function render(){
 function todayFocus(){ const d0=new Date(); d0.setHours(0,0,0,0); return store.get('history',[]).filter(h=>h.start>=d0.getTime()).reduce((t,h)=>t+h.focus,0)+(S.session?S.session.focus:0); }
 function renderLog(){
   const ev=S.session?S.session.events:[]; const box=$('#log');
-  if(!ev.length){ box.innerHTML='<div class="empty" style="display:block">Events will appear here with exact times (kab-kab hua).</div>'; return; }
+  if(!ev.length){ box.innerHTML='<div class="empty" style="display:block">Events will appear here with exact times (with exact times).</div>'; return; }
   const col={phone:'#f87171',sleep:'#f87171',away:'#f87171',look:'#fbbf24',soft:'#fbbf24',ok:'#4ade80',info:'#93a3bf'};
   box.innerHTML=ev.map(e=>`<div><time>${hhmmss(e.t)}</time><span style="color:${col[e.type]||'#ccc'}">${esc(e.msg)}</span></div>`).join('');
 }

@@ -1,5 +1,5 @@
 // Study Saathi service worker: works offline after the first visit
-const C='study-saathi-v2';
+const C='study-saathi-v3';
 const CORE=['./','index.html','manifest.webmanifest','icon-192.png','icon-512.png','assets/vision_wasm_internal.js','assets/vision_wasm_internal.wasm','assets/face_landmarker.task','assets/efficientdet_lite0.tflite','assets/hand_landmarker.task'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(CORE)).then(()=>self.skipWaiting()));});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>self.clients.claim()));});
