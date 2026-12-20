@@ -165,7 +165,7 @@ th{color:var(--mut);font-weight:600}
     <div><h1>Study Saathi</h1><small>Your offline AI study partner</small></div>
   </div>
   <span class="pill"><span class="dot"></span><span id="statusTxt">READY</span></span>
-  <span class="engine" id="engineTxt">AI engine: loading…</span> <span class="tag">v2.6</span>
+  <span class="engine" id="engineTxt">AI engine: loading…</span> <span class="tag">v2.7</span>
   <span class="spacer"></span>
   <span class="tag" id="todayTag">Today: 0m focused</span>
   <button id="btnPop" title="Small floating window that stays on top of other apps">⧉ Floating Bubble</button>
@@ -386,7 +386,7 @@ const DEF = {
   // default timer
   pomoFocus:25, pomoShort:5, pomoLong:15, pomoEvery:4, timerH:0, timerM:30, timerS:0,
   // user permissions
-  allowTimerEdit:true, allowCamera:true, allowMute:true, allowCalibrate:true, allowHistoryClear:false, allowPause:true,
+  requireCalib:true, allowTimerEdit:true, allowCamera:true, allowMute:true, allowCalibrate:true, allowHistoryClear:false, allowPause:true,
   // messages (banner / voice)
   msg_phone:'PHONE — Please put your phone away', say_phone:'Please put your phone away.',
   msg_sleep:'SLEEPING — Please wake up and focus', say_sleep:'Please wake up and focus.',
@@ -562,7 +562,8 @@ async function startSession(fromMini){
   resetDetection(); S.monitoring=true;
   if(!T.running) timerStart();
   if(MINI) attachVideoToMini();
-  if(!PREF.calib && CFG.allowCalibrate && !S.calibAsked){ S.calibAsked=true; setTimeout(()=>{ if(S.monitoring && !PREF.calib) openCalib(); }, 1500); }
+  if(!PREF.calib && CFG.requireCalib){ S.needCalib=true; setTimeout(()=>{ if(S.monitoring && !PREF.calib) openCalib(true); }, 1200); }
+  else if(!PREF.calib && CFG.allowCalibrate && !S.calibAsked){ S.calibAsked=true; setTimeout(()=>{ if(S.monitoring && !PREF.calib) openCalib(); }, 1500); }
   render();
 }
 function pauseMonitoring(){
@@ -570,6 +571,7 @@ function pauseMonitoring(){
 }
 function toggleMonitoring(){ S.monitoring ? (CFG.allowPause ? pauseMonitoring() : toast('Pause is disabled by the owner')) : startSession(true); }
 function endSession(){
+  S.calibRun=null; closeModal('mCalib'); S.needCalib=false;
   const s=S.session; S.monitoring=false; clearAlerts(); stopCamera(); if(T.running) timerPause();
   if(!s){ render(); return; }
   if(s.active>=10){
@@ -763,7 +765,7 @@ function analyze(now, dt){
   S.playTime = playCond ? S.playTime+dt : Math.max(0,S.playTime-dt);
 
   /* ---------- conflict rules & accumulators ---------- */
-  const quiet = (CFG.quietBreaks && onBreak()) || S.dark;
+  const quiet = (CFG.quietBreaks && onBreak()) || S.dark || S.needCalib;
   // Phone (decay 0.5)
   S.E.phone = (!quiet && phoneCond) ? S.E.phone+dt : Math.max(0, S.E.phone - dt*0.5);
   S.lim.phone = CFG.phoneSec; S.why.phone = phoneCond ? (S.phoneWhy||'phone in hand') : '';
@@ -820,7 +822,7 @@ function analyze(now, dt){
   /* ---------- session accounting ---------- */
   const s=S.session;
   const focused = present && !top && !S.dark && S.E.phone<1 && S.E.look<CFG.lookWarnSec;
-  if(s && !onBreak()){ s.active+=dt; if(focused) s.focus+=dt; for(const k of CATS) if(S.active[k]) s.atime[k]+=dt; }
+  if(s && !onBreak() && !S.needCalib){ s.active+=dt; if(focused) s.focus+=dt; for(const k of CATS) if(S.active[k]) s.atime[k]+=dt; }
   updateBaseline(dt, lm && focused && !closed);
   if(window.__trace) __trace.push({vt:+video.currentTime.toFixed(1), face:!!lm, blink:f.blink&&+f.blink.toFixed(2), er:f.earRatio&&+f.earRatio.toFixed(2), dy:Math.round(dYaw), dp:Math.round(dPitch), cl:closed?1:0, ir:f.irisRange&&+f.irisRange.toFixed(3), nph:S.obj.phones.length, raw:Math.round(S.pose.pitch), ld:f.lookDown&&+f.lookDown.toFixed(2), hands:hands.length, person:personBox, P:+pBest.toFixed(2), E:CATS.map(k=>+S.E[k].toFixed(1)).join('/'), act:CATS.filter(k=>S.active[k]).join(',')});
   draw(lm, W, H, hands);
@@ -902,6 +904,7 @@ function endAlert(k, now){
 function stateName(){
   if(!S.monitoring) return (T.running&&onBreak())?'break':'idle';
   if(curAlert()) return 'alert';
+  if(S.needCalib) return 'break';
   if(S.dark) return 'dark';
   if(CFG.quietBreaks && onBreak()) return 'break';
   if(S.soft || S.E.phone>1.5 || S.E.away>3 || S.E.sleep>1.2 || S.E.look>=CFG.lookWarnSec || (S.lookKind==='play'&&S.E.look>2)) return 'warn';
@@ -911,6 +914,7 @@ function statusText(){
   const st=stateName(), a=curAlert();
   if(st==='alert') return {away:'AWAY!',sleep:'SLEEPING!',phone:'PHONE!',look:'DISTRACTED!'}[a];
   if(st==='warn') return S.soft?'DROWSY':'WARNING';
+  if(st==='break' && S.needCalib && S.monitoring) return 'CALIBRATE FIRST';
   return {idle:S.session?'PAUSED':'READY', focus:'FOCUSED', break:'BREAK', dark:'TOO DARK'}[st];
 }
 
@@ -948,7 +952,10 @@ function onTick(){
 
 /* ======================= Calibration (20 s) ======================= */
 const CAL_STEPS=[{k:'open',t:6,txt:'1/3 · Look at your screen normally (eyes open)'},{k:'read',t:6,txt:'2/3 · Look down at your book/notebook as if reading'},{k:'closed',t:5,txt:'3/3 · Close your eyes and relax'}];
-function openCalib(){ if(!CFG.allowCalibrate){ toast('Calibration is locked by the owner'); return; } if(!S.monitoring){ toast('Click Start Session first, then calibrate.'); return; } $('#calibStep').textContent=''; $('#calibCount').textContent=''; $('#btnCalibGo').style.display=''; openModal('mCalib'); }
+function openCalib(required){ if(!required && !CFG.allowCalibrate){ toast('Calibration is locked by the owner'); return; } if(!S.monitoring){ toast('Click Start Session first, then calibrate.'); return; }
+  const req = required || S.needCalib;
+  $('#calibStep').textContent = req ? 'Required once — takes 20 seconds' : ''; $('#calibCount').textContent=''; $('#btnCalibGo').style.display=''; $('#btnCalibGo').textContent='Begin';
+  $('#btnCalibCancel').style.display = req ? 'none' : ''; openModal('mCalib'); }
 function beginCalib(){ $('#btnCalibGo').style.display='none'; S.calibRun={step:0, t0:performance.now(), data:{open:[],read:[],closed:[]}}; tone(880,0,.12,.2,'sine'); }
 function calibTick(now){
   const c=S.calibRun, st=CAL_STEPS[c.step]; const el=(now-c.t0)/1000;
@@ -957,9 +964,13 @@ function calibTick(now){
   if(el>=st.t){ c.step++; c.t0=now; tone(c.step<CAL_STEPS.length?880:1320,0,.12,.2,'sine'); if(c.step>=CAL_STEPS.length) finishCalib(); }
 }
 function finishCalib(){
-  const d=S.calibRun.data; S.calibRun=null; closeModal('mCalib');
-  if(d.open.length<8 || d.read.length<5){ toast('Face not seen clearly. Sit facing the camera in good light and try again.',5000); return; }
+  const d=S.calibRun.data; S.calibRun=null;
   const m=(a,k)=>median(a.map(x=>x[k]));
+  const retry=(why)=>{ $('#calibStep').textContent='⚠ '+why; $('#calibCount').textContent=''; $('#btnCalibGo').style.display=''; $('#btnCalibGo').textContent='Try again'; tone(440,0,.25,.2,'sine'); };
+  if(d.open.length<4 || d.read.length<3 || d.closed.length<2){ retry('Face not seen clearly. Sit facing the camera, turn on a light, and try again.'); return; }
+  { const bO=m(d.open,'blink'), bC=m(d.closed,'blink'), eO=m(d.open,'ear'), eC=m(d.closed,'ear');
+    if(bC-bO < 0.2 && eC > 0.82*eO){ retry('Your closed eyes were not clear to the camera. Close your eyes fully in step 3 (better light helps).'); return; } }
+  closeModal('mCalib'); S.needCalib=false;
   const yaw=m(d.open,'yaw'), pitch=m(d.open,'pitch'), ys=d.open.map(x=>x.yaw), ps=d.open.map(x=>x.pitch);
   const bDown=m(d.read,'blink'), bClosed=d.closed.length?m(d.closed,'blink'):0.85;
   const closedThr = clamp(bDown + 0.6*(bClosed-bDown), 0.45, 0.80);
@@ -1165,7 +1176,7 @@ const OSCHEMA=[
  ['g','Default timer'],
  ['pomoFocus','Pomodoro focus (min)','n',1,180,1],['pomoShort','Short break (min)','n',1,60,1],['pomoLong','Long break (min)','n',1,90,1],['pomoEvery','Long break after rounds','n',2,10,1],['timerM','Timer default (min)','n',0,59,1],
  ['g','What users are allowed to do'],
- ['allowTimerEdit','Change timer lengths','b'],['allowPause','Pause monitoring','b'],['allowMute','Mute alerts','b'],['allowCalibrate','Run calibration','b'],['allowCamera','Choose camera','b'],['allowHistoryClear','Clear history','b'],
+ ['requireCalib','Calibration compulsory before monitoring','b'],['allowTimerEdit','Change timer lengths','b'],['allowPause','Pause monitoring','b'],['allowMute','Mute alerts','b'],['allowCalibrate','Run calibration','b'],['allowCamera','Choose camera','b'],['allowHistoryClear','Clear history','b'],
  ['g','Messages (banner / voice)'],
  ['msg_phone','Phone banner','t'],['say_phone','Phone voice','t'],['msg_sleep','Sleep banner','t'],['say_sleep','Sleep voice','t'],['msg_drowsy','Drowsy banner','t'],['say_drowsy','Drowsy voice','t'],
  ['msg_away','Away banner','t'],['say_away','Away voice','t'],['msg_look','Distracted banner','t'],['say_look','Distracted voice','t'],['msg_play','Playing banner','t'],['say_play','Playing voice','t'],['msg_talk','Talking banner','t'],['say_talk','Talking voice','t'],
@@ -1240,7 +1251,7 @@ $('#label').value=PREF.label; $('#label').addEventListener('input',e=>{ PREF.lab
 $('#btnStart').onclick=()=>startSession(false);
 $('#btnPause').onclick=pauseMonitoring;
 $('#btnEnd').onclick=endSession;
-$('#btnCal').onclick=openCalib;
+$('#btnCal').onclick=()=>openCalib(false);
 $('#btnVoice').onclick=()=>{ ac(); alertSound('phone'); setTimeout(()=>say(CFG.say_phone,true),700); toast('Voice: '+(VOICE?VOICE.name:'default system voice')); };
 $('#btnPop').onclick=()=>popOut(false);
 $('#btnTimer').onclick=timerToggle; $('#btnReset').onclick=timerReset; $('#btnSkip').onclick=()=>nextPhase(false);
