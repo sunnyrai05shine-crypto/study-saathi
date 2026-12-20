@@ -165,7 +165,7 @@ th{color:var(--mut);font-weight:600}
     <div><h1>Study Saathi</h1><small>Your offline AI study partner</small></div>
   </div>
   <span class="pill"><span class="dot"></span><span id="statusTxt">READY</span></span>
-  <span class="engine" id="engineTxt">AI engine: loading…</span> <span class="tag">v2.3</span>
+  <span class="engine" id="engineTxt">AI engine: loading…</span> <span class="tag">v2.4</span>
   <span class="spacer"></span>
   <span class="tag" id="todayTag">Today: 0m focused</span>
   <button id="btnPop" title="Small floating window that stays on top of other apps">⧉ Floating Bubble</button>
@@ -189,10 +189,22 @@ th{color:var(--mut);font-weight:600}
         <button id="btnPause">❚❚ Pause Monitoring</button>
         <button class="danger" id="btnEnd">■ End Session</button>
         <button id="btnCal" title="20-second setup so the app learns your eyes and posture">◎ Calibrate (20s)</button>
+        <button id="btnVoice" class="ghost" title="Hear the alert voice">🔊 Test voice</button>
         <span class="spacer"></span>
         <label class="row" style="gap:6px;color:var(--mut)">Subject <input id="label" placeholder="e.g. Maths" style="width:120px"></label>
       </div>
       <div class="note" id="tipNote">Tip: after you click Start Session, a small bubble floats on top of every app. Use YouTube, PDF, anything — Study Saathi keeps watching until you tap <b>End Session</b>.</div>
+    </section>
+
+    <section class="card">
+      <details><summary style="cursor:pointer;font-weight:700;color:var(--mut);text-transform:uppercase;letter-spacing:1px;font-size:13px">What Study Saathi checks</summary>
+      <div class="note" style="font-size:13px;line-height:1.6;color:var(--txt)">
+      <p><b>📱 Phone</b> — a phone, tablet or remote in your hand or held up in front of you, <i>and</i> your head or eyes turned toward it; or a hand held at your ear (call). A phone lying on the desk does not count. Alert after 5 s.</p>
+      <p><b>😴 Sleep</b> — eyes closed continuously (eyelid score + eye-opening ratio, checked against your own calibration), or head resting down on the desk. A normal blink (under half a second) is ignored. Alert after 5 s. A softer “Drowsy” warning appears if your eyes are closed more than 15% of a minute, or after 3 yawns / 2 micro-sleeps in 5 minutes.</p>
+      <p><b>🚶 Away</b> — no face, no body and no hands in front of the camera. The timer pauses and restarts when you return. Alert after 5 s.</p>
+      <p><b>👀 Distracted</b> — you are present but your head is turned sideways or up, your eyes look away, you turned your back, or you are playing with something (ball, toy). Looking down at your book is <i>not</i> distraction. Alert after 5 s.</p>
+      <p style="color:var(--mut)">Accuracy is best after “Calibrate (20s)”, with your face well lit and the camera at eye level.</p>
+      </div></details>
     </section>
 
     <section class="card">
@@ -376,13 +388,13 @@ const DEF = {
   // user permissions
   allowTimerEdit:true, allowCamera:true, allowMute:true, allowCalibrate:true, allowHistoryClear:false, allowPause:true,
   // messages (banner / voice)
-  msg_phone:'📱 Put your phone away — focus on your studies!', say_phone:'Please put your phone away and focus on your studies.',
-  msg_sleep:'😴 Wake up! Your eyes are closing.', say_sleep:'Wake up! Your eyes are closing. Please stay focused.',
-  msg_drowsy:'🥱 You look tired — take a 5-minute break?', say_drowsy:'You look tired. Take a short break.',
-  msg_away:'🚶 You left your seat — timer paused.', say_away:'You are away from your desk. Please come back to study.',
-  msg_look:'👀 Stay focused — eyes back on your work!', say_look:'You are distracted. Please focus on your studies.',
-  msg_play:'⚽ Play later — study first!', say_play:'Play later. Study first.',
-  msg_talk:'🗣️ Talk later — focus!', say_talk:'Please stop talking and focus.',
+  msg_phone:'PHONE — Please put your phone away', say_phone:'Please put your phone away.',
+  msg_sleep:'SLEEPING — Please wake up and focus', say_sleep:'Please wake up and focus.',
+  msg_drowsy:'DROWSY — You look tired, take a short break', say_drowsy:'You look tired. Please take a short break.',
+  msg_away:'AWAY — Please return to your studies', say_away:'Please return to your studies.',
+  msg_look:'DISTRACTED — Please return to your studies', say_look:'Please return to your studies.',
+  msg_play:'DISTRACTED — Please put it down and return to your studies', say_play:'Please put it down and return to your studies.',
+  msg_talk:'DISTRACTED — Please stop talking and focus', say_talk:'Please stop talking and focus.',
   // owner broadcast
   notice:'', remoteUrl:''
 };
@@ -429,11 +441,19 @@ const TONES = { phone:[[988,0],[740,.18],[988,.36],[740,.54]], sleep:[[1200,0],[
 const muted = () => CFG.allowMute && PREF.muted;
 function alertSound(k, loud){ if(muted()||!CFG.sound) return; (TONES[k]||TONES.look).forEach(([f,s,ty])=>tone(f,s,.13,loud?.32:.22,ty||'square')); }
 function alarm(){ if(!CFG.timerBeep) return; for(let r=0;r<3;r++) for(let i=0;i<3;i++) tone(1046,r*0.9+i*0.16,.12,.25,'sine'); }
-function say(text){
-  if(muted()||!CFG.voice||!text||!('speechSynthesis' in window)) return;
-  try{ speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(text); const vs=speechSynthesis.getVoices();
-    const v=vs.find(v=>/en[-_]IN/i.test(v.lang)&&v.localService)||vs.find(v=>/en[-_](US|GB)/i.test(v.lang)&&v.localService)||vs.find(v=>/^en/i.test(v.lang)); u.lang=v?v.lang:'en-US';
-    if(v) u.voice=v; u.rate=1; speechSynthesis.speak(u); }catch(e){}
+// Clear female English voice (like the reference video). Offline voices first, then online ones.
+const VOICE_PREF=[/Zira/i,/Heera/i,/Aria/i,/Jenny/i,/Neerja/i,/Google UK English Female/i,/Google US English/i,/Samantha/i,/Female/i];
+let VOICE=null;
+function pickVoice(){ try{ const vs=speechSynthesis.getVoices().filter(v=>/^en/i.test(v.lang)); if(!vs.length) return;
+  for(const re of VOICE_PREF){ const loc=vs.find(v=>re.test(v.name)&&v.localService); if(loc){ VOICE=loc; return; } }
+  for(const re of VOICE_PREF){ const any=vs.find(v=>re.test(v.name)); if(any){ VOICE=any; return; } }
+  VOICE=vs.find(v=>v.localService)||vs[0]; }catch(e){} }
+if('speechSynthesis' in window){ pickVoice(); speechSynthesis.addEventListener('voiceschanged', pickVoice); }
+function say(text, force){
+  if((!force && (muted()||!CFG.voice))||!text||!('speechSynthesis' in window)) return;
+  try{ if(!VOICE) pickVoice(); speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(text);
+    if(VOICE){ u.voice=VOICE; u.lang=VOICE.lang; } else u.lang='en-US';
+    u.rate=0.95; u.pitch=1.05; u.volume=1; speechSynthesis.speak(u); }catch(e){}
 }
 
 /* ======================= AI engine (MediaPipe, offline) ======================= */
@@ -1169,6 +1189,7 @@ $('#btnStart').onclick=()=>startSession(false);
 $('#btnPause').onclick=pauseMonitoring;
 $('#btnEnd').onclick=endSession;
 $('#btnCal').onclick=openCalib;
+$('#btnVoice').onclick=()=>{ ac(); alertSound('phone'); setTimeout(()=>say(CFG.say_phone,true),700); toast('Voice: '+(VOICE?VOICE.name:'default system voice')); };
 $('#btnPop').onclick=()=>popOut(false);
 $('#btnTimer').onclick=timerToggle; $('#btnReset').onclick=timerReset; $('#btnSkip').onclick=()=>nextPhase(false);
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
