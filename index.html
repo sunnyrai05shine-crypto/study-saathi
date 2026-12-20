@@ -149,12 +149,13 @@ th{color:var(--mut);font-weight:600}
 .mini[data-state=warn] .m-bubble{border-color:var(--warn)}
 .mini[data-state=alert] .m-bubble{border-color:var(--bad)}
 .mini[data-state=break] .m-bubble,.mini[data-state=dark] .m-bubble{border-color:var(--info)}
-.mini.compact{padding:6px;gap:0;border-top-width:0;justify-content:center}
-.mini.compact>*:not(.m-bubble):not(.m-cam):not(.m-top){display:none}
-.mini.compact .m-top{position:absolute;top:2px;left:4px;right:4px}
-.mini.compact .m-top .m-status{display:none}
-.mini.compact .m-bubble{display:flex}
+.m-counts{font-size:11.5px;color:var(--mut);white-space:nowrap}
+.mini.compact{padding:6px 10px 8px;gap:3px;justify-content:center;border-top-width:3px}
+.mini.compact .m-phase,.mini.compact .m-banner,.mini.compact .m-meters,.mini.compact .m-foot,.mini.compact .m-bubble{display:none}
 .mini.compact .m-cam{position:absolute;width:2px;height:2px;opacity:0;overflow:hidden}
+.mini.compact .m-time{font-size:44px;line-height:1.05}
+.mini.compact .m-ctrl [data-act=cam],.mini.compact .m-ctrl [data-act=timer]{display:none}
+.mini.compact .m-ctrl button{padding:3px 9px;font-size:12px}
 </style>
 </head>
 <body>
@@ -164,7 +165,7 @@ th{color:var(--mut);font-weight:600}
     <div><h1>Study Saathi</h1><small>Your offline AI study partner</small></div>
   </div>
   <span class="pill"><span class="dot"></span><span id="statusTxt">READY</span></span>
-  <span class="engine" id="engineTxt">AI engine: loading…</span> <span class="tag">v2.2</span>
+  <span class="engine" id="engineTxt">AI engine: loading…</span> <span class="tag">v2.3</span>
   <span class="spacer"></span>
   <span class="tag" id="todayTag">Today: 0m focused</span>
   <button id="btnPop" title="Small floating window that stays on top of other apps">⧉ Floating Bubble</button>
@@ -297,7 +298,8 @@ th{color:var(--mut);font-weight:600}
 <template id="miniTpl">
   <div class="mini" data-state="idle">
     <div class="m-top drag"><span class="dot"></span><span class="m-status" data-id="status">READY</span><span class="spacer"></span>
-      <button data-act="compact" data-id="bCompact" title="Bubble / panel">◉</button></div>
+      <span class="m-counts" data-id="counts"></span>
+      <button data-act="compact" data-id="bCompact" title="Show camera & details / make small">⤢</button></div>
     <div class="m-bubble" data-act="compact"><div class="bt" data-id="btime">25:00</div><div class="bi" data-id="bicon">🟢</div></div>
     <div class="m-time" data-id="time">25:00</div>
     <div class="m-phase" data-id="phase"></div>
@@ -315,7 +317,7 @@ th{color:var(--mut);font-weight:600}
       <button data-act="monitor" data-id="bMon">👁</button>
       <button data-act="mute" data-id="bMute">🔊</button>
       <button data-act="cam" data-id="bCam">📷</button>
-      <button data-act="end" class="end">■ End Session</button>
+      <button data-act="end" class="end">■ End</button>
     </div>
     <div class="m-foot" data-id="foot"></div>
   </div>
@@ -361,7 +363,7 @@ const DEF = {
   // timings (seconds)
   phoneSec:5, sleepSec:5, sleepReadSec:5, turnAwaySec:5, severeSec:9, headDownSec:5, awaySec:5, lookWarnSec:3, lookSec:5, playSec:5, talkSec:5,
   // angles & thresholds
-  yawDeg:25, pitchUpDeg:15, phoneDownDeg:12, phoneYawDeg:20, gazeOff:0.5, phoneMinScore:0.30, phoneP:0.55,
+  yawDeg:25, pitchUpDeg:15, phoneDownDeg:12, phoneYawDeg:20, gazeOff:0.6, phoneMinScore:0.30, phoneP:0.55,
   closedThr:0.55, perclosThr:15, yawnJaw:0.55, darkLevel:40,
   // categories on/off
   detectPhone:true, detectSleep:true, detectDrowsy:true, detectAway:true, detectLook:true, detectPlay:true, detectTalk:false,
@@ -479,7 +481,7 @@ const S = {
   pose:{yaw:0,pitch:0,init:false}, base:null, baseSamples:[], earHist:[], irisHist:[], lipHist:[],
   closedRun:0, openGap:0, closedEvents:[], microsleeps:[], yawns:[], jawRun:0, yawnLatched:false, perclos:[],
   phoneP:0, phonePT:-1e9, pHist:[], phoneHist:[], g1Time:0, callTime:0, headDown:0, lastFace:{t:-1e9,dPitch:0,closedRun:0},
-  talkHist:[], playTime:0, faceSeenRun:0, dark:false, lastDarkCheck:0, drowsyLast:-1e9,
+  talkHist:[], blinkHist:[], earS:[], playTime:0, faceSeenRun:0, dark:false, lastDarkCheck:0, drowsyLast:-1e9,
   session:null, pausedByAway:false
 };
 function newSession(){ return {start:Date.now(), label:PREF.label||'', active:0, focus:0, alerts:{phone:0,sleep:0,away:0,look:0}, atime:{phone:0,sleep:0,away:0,look:0}, drowsy:0, yawns:0, events:[]}; }
@@ -511,7 +513,7 @@ const video=$('#video'), overlay=$('#overlay'), octx=overlay.getContext('2d');
 const frameCan=document.createElement('canvas'); const fctx=frameCan.getContext('2d',{willReadFrequently:true}); // main-realm frame source (video may live in the floating window)
 const darkCan=document.createElement('canvas'); darkCan.width=32; darkCan.height=24; const dctx=darkCan.getContext('2d',{willReadFrequently:true});
 async function startCamera(){
-  const c={width:{ideal:640},height:{ideal:480},frameRate:{ideal:30},facingMode:'user'};
+  const c={width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30},facingMode:'user'};   // sharper eyes for landmarking
   if(CFG.allowCamera && PREF.cameraId) c.deviceId={exact:PREF.cameraId};
   try{ S.stream=await navigator.mediaDevices.getUserMedia({video:c,audio:false}); }
   catch(e){ if(PREF.cameraId){ PREF.cameraId=''; savePref(); S.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false}); } else throw e; }
@@ -582,7 +584,8 @@ function updateBaseline(dt, focused){
 
 /* ======================= Main analysis (every frame) ======================= */
 function analyze(now, dt){
-  const W=video.videoWidth, H=video.videoHeight; if(!W) return;
+  const vw0=video.videoWidth, vh0=video.videoHeight; if(!vw0) return;
+  const sc0=Math.min(1, 960/vw0), W=Math.round(vw0*sc0), H=Math.round(vh0*sc0);   // process at ≤960 px wide
   if(frameCan.width!==W||frameCan.height!==H){ frameCan.width=W; frameCan.height=H; }
   try{ fctx.drawImage(video,0,0,W,H); }catch(e){ return; }
   const SRC=frameCan; S.frame++;
@@ -603,12 +606,14 @@ function analyze(now, dt){
   if(lm){
     S.faceSeenRun += dt;
     const cats=fr.faceBlendshapes&&fr.faceBlendshapes[0]?fr.faceBlendshapes[0].categories:[]; const bs={}; for(const c of cats) bs[c.categoryName]=c.score;
-    f.blink=((bs.eyeBlinkLeft||0)+(bs.eyeBlinkRight||0))/2;
+    const rawBlink=((bs.eyeBlinkLeft||0)+(bs.eyeBlinkRight||0))/2;
+    S.blinkHist.push(rawBlink); if(S.blinkHist.length>3) S.blinkHist.shift(); f.blink=median(S.blinkHist);
     f.lookDown=((bs.eyeLookDownLeft||0)+(bs.eyeLookDownRight||0))/2;
     f.lookUp=((bs.eyeLookUpLeft||0)+(bs.eyeLookUpRight||0))/2;
     f.gazeH=Math.max(((bs.eyeLookOutLeft||0)+(bs.eyeLookInRight||0))/2, ((bs.eyeLookInLeft||0)+(bs.eyeLookOutRight||0))/2);
     f.jaw=bs.jawOpen||0; f.laugh=((bs.mouthSmileLeft||0)+(bs.mouthSmileRight||0))/2>0.5 && ((bs.cheekSquintLeft||0)+(bs.cheekSquintRight||0))/2>0.5;
-    f.ear=(earOf(lm,LEYE,W,H)+earOf(lm,REYE,W,H))/2;
+    const rawEar=(earOf(lm,LEYE,W,H)+earOf(lm,REYE,W,H))/2;
+    S.earS.push(rawEar); if(S.earS.length>3) S.earS.shift(); f.ear=median(S.earS);
     const pts=lm.map(p=>[p.x*W,p.y*H]); f.box=boxOfPts([pts[10],pts[152],pts[234],pts[454]]); f.faceW=dist(pts[234],pts[454]); f.ears=[pts[234],pts[454]];
     const mx=fr.facialTransformationMatrixes&&fr.facialTransformationMatrixes[0];
     if(mx){ const p=poseFromMatrix(mx.data); if(!S.pose.init){ S.pose={yaw:p.yaw,pitch:p.pitch,init:true}; } else { S.pose.yaw+=0.3*(p.yaw-S.pose.yaw); S.pose.pitch+=0.3*(p.pitch-S.pose.pitch); } }
@@ -621,7 +626,7 @@ function analyze(now, dt){
     f.earRatio=f.ear/f.earOpen;
     // lips (talking)
     f.lip=dist(pts[13],pts[14])/Math.max(1,dist(pts[10],pts[152]));
-  } else S.faceSeenRun=0;
+  } else { S.faceSeenRun=0; S.blinkHist=[]; S.earS=[]; }
   S.f=f;
   const dYaw = B&&lm ? S.pose.yaw-B.yaw : 0;
   const dPitch = B&&lm ? (S.pose.pitch-B.pitch)*PITCH_SIGN : 0;   // + = looking down
@@ -798,6 +803,7 @@ function scorePhone(now, W, H){
     let H3=false; if(lm && f.box){ const fh=f.box.h, cx=c.box.x+c.box.w/2, cy=c.box.y+c.box.h/2, fcx=f.box.x+f.box.w/2; H3 = cy>f.box.y+fh*0.6 && cy<f.box.y+fh*3.2 && Math.abs(cx-fcx)<1.6*f.box.w; }
     let P = 0.4*(H1?1:0) + 0.3*(heldNoHand?1:0) + 0.15*(H2?1:0) + 0.2*(G1?1:0) + 0.1*(G2?1:0) + 0.1*(H3?1:0) + (c.sc>=0.55?0.05:0);
     if(!H1 && hands.some(h=>S.obj.study.some(st=>!st.laptop && handHolds(h,st.box)))) P-=0.3;  // holding a book
+    if(!H1 && lm && !G1 && !G2) P=Math.min(P,0.45);   // no hand & not looking at it → not "using" the phone
     if(!hands.length && !lm && H2) P+=0.2;                         // phone held up, face hidden behind it
     if(window.__pd) __pd.push({sc:+c.sc.toFixed(2), asp:+(c.box.h/c.box.w).toFixed(2), bot:+((c.box.y+c.box.h)/H).toFixed(2), onPerson, moved, H1, heldNoHand, H2, H3, G1, G2:!!G2, P:+P.toFixed(2), hands:hands.length});
     if(P>best){ best=P; why = c.n==='cell phone' ? (H1?'phone in hand':'phone held up') : c.n; }
@@ -937,7 +943,7 @@ function render(){
   const bn=$('#banner'); const btxt = a ? msgText(a) : (S.soft ? S.soft.msg : (S.dark&&S.monitoring ? '💡 Too dark — please turn on a light' : ''));
   bn.textContent=btxt; bn.classList.toggle('on',!!btxt); bn.classList.toggle('soft',!a && !!btxt);
   if(S.monitoring && CFG.hud){ const f=S.f;
-    $('#hud').innerHTML = `<div class="c">FPS ${S.fps}</div>` + (S.face ? `<div class="g">Eyes ${f.closed?'CLOSED':'open'} · blink ${(f.blink||0).toFixed(2)}</div><div class="g">PERCLOS ${f.perclos==null?'…':Math.round(f.perclos)+'%'}</div><div class="y">Head turn ${Math.round(Math.abs(f.dYaw||0))}° · ${f.dPitch>0?'down':'up'} ${Math.round(Math.abs(f.dPitch||0))}°${f.reading?' (reading)':''}</div>` : `<div class="r">NO FACE${S.obj.persons.length||S.hands.list.length?' (person here)':''}</div>`) + `<div class="c">Hands ${S.hands.list.length} · Phone ${Math.round(S.phoneP*100)}%</div>` + (baseline()?'':'<div class="y">Learning your posture…</div>');
+    $('#hud').innerHTML = `<div class="c">FPS ${S.fps}</div>` + (S.face ? `<div class="g">Eyes ${f.closed?'CLOSED':'open '+Math.round(clamp((f.earRatio||0),0,1.2)/1.2*100)+'%'} · blink ${(f.blink||0).toFixed(2)}</div><div class="g">PERCLOS ${f.perclos==null?'…':Math.round(f.perclos)+'%'}</div><div class="y">Head turn ${Math.round(Math.abs(f.dYaw||0))}° · ${f.dPitch>0?'down':'up'} ${Math.round(Math.abs(f.dPitch||0))}°${f.reading?' (reading)':''}</div>` : `<div class="r">NO FACE${S.obj.persons.length||S.hands.list.length?' (person here)':''}</div>`) + `<div class="c">Hands ${S.hands.list.length} · Phone ${Math.round(S.phoneP*100)}%</div>` + (baseline()?'':'<div class="y">Learning your posture…</div>');
   } else $('#hud').innerHTML='';
   $('#camWrap').classList.toggle('mirror',!!CFG.mirror);
   // timer
@@ -979,14 +985,15 @@ function renderHistory(){
 }
 
 /* ======================= Floating bubble (Document PiP / desktop app window) ======================= */
-let MINI=null, M={}, compact=false;
+let MINI=null, M={}, compact=!PREF.miniBig;
+const MINI_SMALL=[300,150];
 async function popOut(auto){
   if(MINI){ try{ MINI.focus(); }catch(e){} return true; }
-  let w=null; const H0=CFG.miniCam?470:300;
+  let w=null; const H0=CFG.miniCam?470:300; compact=!PREF.miniBig; const SZ=compact?MINI_SMALL:[320,H0];
   try{
-    if('documentPictureInPicture' in window && !APP){ w=await documentPictureInPicture.requestWindow({width:320,height:H0}); }
+    if('documentPictureInPicture' in window && !APP){ w=await documentPictureInPicture.requestWindow({width:SZ[0],height:SZ[1]}); }
     else if(APP || !/Android|iPhone|iPad/i.test(navigator.userAgent)){
-      w=window.open('','studysaathi_mini',`width=320,height=${H0},resizable=yes`);
+      w=window.open('','studysaathi_mini',`width=${SZ[0]},height=${SZ[1]},resizable=yes`);
       if(!w){ if(!auto) toast('Popup blocked — allow popups for this page.'); return false; }
       if(!APP && !auto) toast('Your browser has no always-on-top window. Use Chrome or Edge on a computer.',4500);
     } else { if(!auto) toast('Floating bubble works on computers (Chrome/Edge). On phone keep this page open.',4500); return false; }
@@ -1003,8 +1010,8 @@ async function popOut(auto){
   render(); return true;
 }
 function attachVideoToMini(){ if(!MINI||!M.cam) return; M.cam.appendChild(video); video.play().catch(()=>{}); octx.clearRect(0,0,overlay.width,overlay.height); }
-function onMiniClosed(){ if(!MINI) return; $('#camWrap').prepend(video); video.play().catch(()=>{}); MINI=null; M={}; compact=false; $('#btnPop').textContent='⧉ Floating Bubble'; if(!S.stream) $('#camEmpty').style.display=''; }
-function setCompact(c){ compact=c; const sz=compact?[150,150]:[320,CFG.miniCam?470:300]; try{ if(APP&&window.ssNative.resizeMini) window.ssNative.resizeMini(sz[0],sz[1]); else MINI.resizeTo(sz[0],sz[1]); }catch(e){} render(); }
+function onMiniClosed(){ if(!MINI) return; $('#camWrap').prepend(video); video.play().catch(()=>{}); MINI=null; M={}; $('#btnPop').textContent='⧉ Floating Bubble'; if(!S.stream) $('#camEmpty').style.display=''; }
+function setCompact(c){ compact=c; PREF.miniBig=!c; savePref(); const sz=compact?MINI_SMALL:[320,CFG.miniCam?470:300]; try{ if(APP&&window.ssNative.resizeMini) window.ssNative.resizeMini(sz[0],sz[1]); else MINI.resizeTo(sz[0],sz[1]); }catch(e){} render(); }
 function miniAct(a){
   ac();
   if(a==='timer') timerToggle();
@@ -1020,11 +1027,13 @@ function renderMini(st,stxt,a,ms,btxt){
   if(!MINI||!M.root) return;
   M.root.dataset.state=st; M.root.classList.toggle('compact',compact);
   M.status.textContent=stxt; M.time.textContent=fmtClock(ms); M.btime.textContent=fmtClock(ms);
+  { const s0=S.session; M.counts.textContent = s0 ? `📱${s0.alerts.phone} 😴${s0.alerts.sleep} 🚶${s0.alerts.away} 👀${s0.alerts.look}` : ''; }
+  M.bCompact.textContent = compact ? '⤢' : '⤡';
   M.bicon.textContent = a ? {phone:'📱',sleep:'😴',away:'🚶',look:'👀'}[a] : (st==='focus'?'🟢':st==='warn'?'🟡':st==='break'?'☕':st==='dark'?'💡':'⚪');
   M.phase.textContent=phaseText()+(S.pausedByAway?' · paused (away)':'');
   M.banner.textContent=btxt; M.banner.classList.toggle('on',!!btxt); M.banner.classList.toggle('soft',!a&&!!btxt);
   for(const k of CATS){ const b=M['m-'+k]; b.style.width=Math.min(100,100*S.E[k]/(S.lim[k]||1))+'%'; b.style.background=S.active[k]?'var(--bad)':''; }
-  M.bStart.style.display=S.monitoring?'none':''; M.bStart.textContent=S.session?'▶ Resume':'▶ Start';
+  M.bStart.style.display=S.monitoring?'none':''; M.bStart.textContent=S.session?'▶ Resume':'▶ Start Session';
   M.bTimer.textContent=T.running?'❚❚ Timer':'▶ Timer';
   M.bMon.style.display=S.monitoring&&CFG.allowPause?'':'none'; M.bMon.textContent='❚❚ Pause';
   M.bMute.style.display=CFG.allowMute?'':'none'; M.bMute.textContent=muted()?'🔇':'🔊';
