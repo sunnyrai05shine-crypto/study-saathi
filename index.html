@@ -165,7 +165,7 @@ th{color:var(--mut);font-weight:600}
     <div><h1>Study Saathi</h1><small>Your offline AI study partner</small></div>
   </div>
   <span class="pill"><span class="dot"></span><span id="statusTxt">READY</span></span>
-  <span class="engine" id="engineTxt">AI engine: loading…</span> <span class="tag">v2.7</span>
+  <span class="engine" id="engineTxt">AI engine: loading…</span> <span class="tag">v2.8</span>
   <span class="spacer"></span>
   <span class="tag" id="todayTag">Today: 0m focused</span>
   <button id="btnPop" title="Small floating window that stays on top of other apps">⧉ Floating Bubble</button>
@@ -378,7 +378,7 @@ const DEF = {
   yawDeg:25, pitchUpDeg:15, phoneDownDeg:12, phoneYawDeg:20, gazeOff:0.6, phoneMinScore:0.30, phoneP:0.55,
   closedThr:0.55, perclosThr:15, yawnJaw:0.55, darkLevel:40,
   // categories on/off
-  detectPhone:true, detectSleep:true, detectDrowsy:true, detectAway:true, detectLook:true, detectPlay:true, detectTalk:false,
+  detectPhone:true, detectHeldPhone:true, detectSleep:true, detectDrowsy:true, detectAway:true, detectLook:true, detectPlay:true, detectTalk:false,
   // alerts
   sound:true, voice:true, cooldown:20, hold:1,
   // behaviour
@@ -501,7 +501,7 @@ const S = {
   pose:{yaw:0,pitch:0,init:false}, base:null, baseSamples:[], earHist:[], irisHist:[], lipHist:[],
   closedRun:0, openGap:0, closedEvents:[], microsleeps:[], yawns:[], jawRun:0, yawnLatched:false, perclos:[],
   phoneP:0, phonePT:-1e9, pHist:[], phoneHist:[], g1Time:0, callTime:0, headDown:0, lastFace:{t:-1e9,dPitch:0,closedRun:0},
-  talkHist:[], blinkHist:[], earS:[], playTime:0, chestRef:null, chestN:0, held:{dark:0,chg:0,ok:false}, gadgetHintT:-1e9, faceSeenRun:0, dark:false, lastDarkCheck:0, drowsyLast:-1e9,
+  talkHist:[], blinkHist:[], earS:[], playTime:0, chestRef:null, chestPos:null, chestN:0, chestT0:0, held:{dark:0,chg:0,blob:0,ok:false}, gadgetHintT:-1e9, faceSeenRun:0, dark:false, lastDarkCheck:0, drowsyLast:-1e9,
   session:null, pausedByAway:false
 };
 function newSession(){ return {start:Date.now(), label:PREF.label||'', active:0, focus:0, alerts:{phone:0,sleep:0,away:0,look:0}, atime:{phone:0,sleep:0,away:0,look:0}, drowsy:0, yawns:0, events:[]}; }
@@ -712,24 +712,38 @@ function analyze(now, dt){
       chestCtx.drawImage(frameCan, x0,y0,x1-x0,y1-y0, 0,0,24,12);
       const d=chestCtx.getImageData(0,0,24,12).data, cur=new Float32Array(288);
       for(let i=0;i<288;i++) cur[i]=0.299*d[i*4]+0.587*d[i*4+1]+0.114*d[i*4+2];
-      const R0=S.chestRef;
-      if(R0 && S.chestN>=8 && now-S.chestT0>2500){
-        let dark=0, chg=0; for(let i=0;i<288;i++){ const r=R0[i], c=cur[i]; if(c<0.65*r && r-c>10) dark++; if(Math.abs(c-r)>Math.max(14,0.3*r)) chg++; }
-        S.held={dark:dark/288, chg:chg/288, ok:true};
-      } else S.held={dark:0,chg:0,ok:false};
-      // learn the normal chest view only while looking straight at the screen with no phone around
-      const calm = (S.lookAtRun||0)>=0.7 && (S.pHist.length?Math.max(...S.pHist.map(a=>a[1])):0) < 0.3 && (!S.held.ok || (S.held.dark<0.12 && S.held.chg<0.25));
-      if(calm || (S.calibRun && S.calibRun.step===0)){ const a=Math.min(0.3, Math.max(0.05, dt/1.5));
-        if(!R0){ S.chestRef=cur; S.chestN=1; S.chestT0=now; } else { for(let i=0;i<288;i++) R0[i]=R0[i]*(1-a)+cur[i]*a; S.chestN++; } }
+      const R0=S.chestRef, P0=S.chestPos;
+      const misaligned = P0 && (Math.abs(cx-P0.cx) > 0.35*fw || fw/P0.fw > 1.25 || fw/P0.fw < 0.8);   // you moved: compare like with like
+      if(R0 && S.chestN>=8 && now-S.chestT0>2500 && !misaligned){
+        const mk=new Uint8Array(288); let dark=0, chg=0;
+        for(let i=0;i<288;i++){ const r=R0[i], c=cur[i]; if(c<0.65*r && r-c>10){ mk[i]=1; dark++; } if(Math.abs(c-r)>Math.max(14,0.3*r)) chg++; }
+        // largest connected dark patch must be a solid, wide-enough rectangle (a phone), not a thin strip or scattered shadow
+        let best=0, bfill=0; const seen=new Uint8Array(288);
+        for(let i=0;i<288;i++){ if(!mk[i]||seen[i]) continue; const st=[i]; seen[i]=1; let n=0,x0=99,x1=-1,y0=99,y1=-1;
+          while(st.length){ const j=st.pop(); n++; const x=j%24, y=(j/24)|0; if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y;
+            for(const k of [j-1,j+1,j-24,j+24]){ if(k<0||k>=288) continue; if((k===j-1&&x===0)||(k===j+1&&x===23)) continue; if(mk[k]&&!seen[k]){ seen[k]=1; st.push(k); } } }
+          const bw=x1-x0+1, bh=y1-y0+1, fill=n/(bw*bh);
+          if(bw>=5 && bh>=3 && fill>=0.55 && bw>=0.6*bh && n>best){ best=n; bfill=fill; } }
+        S.held={dark:dark/288, chg:chg/288, blob:best/288, ok:true};
+      } else S.held={dark:0,chg:0,blob:0,ok:false};
+      // learn the normal chest view while you look straight at the screen (you can't be using a phone then)
+      const pRecent=(S.pHist.length?Math.max(...S.pHist.map(a=>a[1])):0);
+      const facingNow=(S.lookAtRun||0)>=0.7, hintNow=now-S.gadgetHintT<2500;
+      const calm = facingNow && pRecent<0.3 && (!S.held.ok || (S.held.blob<0.1 && S.held.chg<0.25));
+      const heal = (S.lookAtRun||0)>=2 && !hintNow;          // looking at the screen for 2 s → whatever is there is "normal"
+      if(!R0 || (misaligned && facingNow)){ S.chestRef=cur; S.chestN=1; S.chestT0=now; S.chestPos={cx,fw}; }
+      else if(calm || heal || (S.calibRun && S.calibRun.step===0)){ const a=heal&&!calm?0.4:Math.min(0.3, Math.max(0.05, dt/1.5));
+        for(let i=0;i<288;i++) R0[i]=R0[i]*(1-a)+cur[i]*a; S.chestN++; S.chestPos={cx:P0.cx*(1-a)+cx*a, fw:P0.fw*(1-a)+fw*a}; }
     }
-  } else if(!lm) S.held={dark:0,chg:0,ok:false};
-  if(S.held.ok && S.held.dark>=0.22){
-    const fScr = lm && !f.closed && Math.abs(dYaw) < Math.max(12, 0.5*CFG.yawDeg) && dPitch < 9 && (f.gazeH||0) < 0.45;
-    const lookDownAtIt = dPitch>=Math.max(6, sp) || (f.lookDown||0)>=0.3 || !fScr;
+  } else if(!lm) S.held={dark:0,chg:0,blob:0,ok:false};
+  if(CFG.detectHeldPhone && S.held.ok && S.held.blob>=0.15){
+    // must also be LOOKING DOWN at it: head tilted down from your screen posture, or eyes looking down
+    const lookDownAtIt = dPitch>=Math.max(7, 1.5*sp) || (f.lookDown||0)>=0.35;
     const hint = now-S.gadgetHintT < 2500;
-    let Ph = 0.35 + (S.held.dark>=0.35?0.05:0) + (S.held.chg>=0.35?0.1:0) + (lookDownAtIt?0.2:0) + (hint?0.15:0);
-    if(f.closed) Ph-=0.2;
-    if(Ph>0){ S.pHist.push([now,Ph]); if(Ph>=CFG.phoneP){ S.phoneWhy = hint ? 'phone in front of you' : 'dark device held in front of you'; } }
+    if(lookDownAtIt && !f.closed){
+      const Ph = 0.35 + 0.2 + (hint?0.15:0) + (S.held.blob>=0.3?0.05:0) + (S.held.chg>=0.35?0.05:0);
+      S.pHist.push([now,Ph]); S.phoneWhy = hint ? 'phone in front of you' : 'device held in front of you, looking at it';
+    }
   }
 
   pBest = S.pHist.reduce((m,a)=>Math.max(m,a[1]),0); phoneCond = CFG.detectPhone && pBest>=CFG.phoneP;
@@ -1168,7 +1182,7 @@ const OSCHEMA=[
  ['gazeOff','Eyes-away gaze score (0–1)','n',0.2,0.95,0.05],['phoneMinScore','Phone detector min score','n',0.15,0.8,0.05],['phoneP','Phone-use confidence needed (0–1)','n',0.3,0.95,0.05],
  ['closedThr','Eye-closed score (if not calibrated)','n',0.3,0.9,0.05],['perclosThr','Drowsy: PERCLOS % per minute','n',5,50,1],['yawnJaw','Yawn mouth-open score','n',0.3,0.9,0.05],['darkLevel','Too-dark brightness level (0–255)','n',5,120,1],
  ['g','What to detect'],
- ['detectPhone','Phone / gadget in use','b'],['detectSleep','Sleep (eyes closed, head on desk)','b'],['detectDrowsy','Drowsiness warning (PERCLOS, yawns)','b'],['detectAway','Away from seat','b'],['detectLook','Looking away','b'],['detectPlay','Playing with objects (ball, toys)','b'],['detectTalk','Talking (off = reading aloud allowed)','b'],
+ ['detectPhone','Phone / gadget in use','b'],['detectHeldPhone','Phone by shape (dark device in front of chest)','b'],['detectSleep','Sleep (eyes closed, head on desk)','b'],['detectDrowsy','Drowsiness warning (PERCLOS, yawns)','b'],['detectAway','Away from seat','b'],['detectLook','Looking away','b'],['detectPlay','Playing with objects (ball, toys)','b'],['detectTalk','Talking (off = reading aloud allowed)','b'],
  ['g','Alerts & behaviour'],
  ['sound','Alarm sound','b'],['voice','Voice warning','b'],['cooldown','Same alert counted again only after (s)','n',0,300,1],['hold','Keep alert on screen at least (s)','n',0,15,1],
  ['autoPause','Pause timer when away','b'],['quietBreaks','No alerts in Pomodoro breaks','b'],['timerBeep','Beep when timer ends','b'],['autoNext','Auto-start next Pomodoro phase','b'],
