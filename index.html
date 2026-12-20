@@ -164,7 +164,7 @@ th{color:var(--mut);font-weight:600}
     <div><h1>Study Saathi</h1><small>Your offline AI study partner</small></div>
   </div>
   <span class="pill"><span class="dot"></span><span id="statusTxt">READY</span></span>
-  <span class="engine" id="engineTxt">AI engine: loading…</span>
+  <span class="engine" id="engineTxt">AI engine: loading…</span> <span class="tag">v2.2</span>
   <span class="spacer"></span>
   <span class="tag" id="todayTag">Today: 0m focused</span>
   <button id="btnPop" title="Small floating window that stays on top of other apps">⧉ Floating Bubble</button>
@@ -262,10 +262,10 @@ th{color:var(--mut);font-weight:600}
 <!-- Calibration -->
 <div class="modal" id="mCalib"><div class="box">
   <h3>Calibration (20 seconds)</h3>
-  <p id="calibIntro">Sit the way you normally study. Follow the 3 steps — this makes sleep and phone detection accurate for <b>your</b> eyes and camera.</p>
+  <p id="calibIntro">One-time setup for accurate detection. Sit the way you normally study, then follow the 3 steps — this teaches Study Saathi <b>your</b> eyes, posture and camera angle.</p>
   <div class="calib-step" id="calibStep"></div>
   <div class="calib-count" id="calibCount"></div>
-  <div class="row" style="justify-content:flex-end;margin-top:10px"><button id="btnCalibCancel" class="ghost">Cancel</button><button class="pri" id="btnCalibGo">Begin</button></div>
+  <div class="row" style="justify-content:flex-end;margin-top:10px"><button id="btnCalibCancel" class="ghost">Skip for now</button><button class="pri" id="btnCalibGo">Begin</button></div>
 </div></div>
 
 <!-- PIN -->
@@ -359,7 +359,7 @@ function download(data, name, type){ const a=document.createElement('a'); a.href
 /* ======================= OWNER SETTINGS (users cannot change) ======================= */
 const DEF = {
   // timings (seconds)
-  phoneSec:5, sleepSec:5, sleepReadSec:7, turnAwaySec:7, severeSec:9, headDownSec:5, awaySec:7, lookWarnSec:5, lookSec:7, playSec:5, talkSec:6,
+  phoneSec:5, sleepSec:5, sleepReadSec:5, turnAwaySec:5, severeSec:9, headDownSec:5, awaySec:5, lookWarnSec:3, lookSec:5, playSec:5, talkSec:5,
   // angles & thresholds
   yawDeg:25, pitchUpDeg:15, phoneDownDeg:12, phoneYawDeg:20, gazeOff:0.5, phoneMinScore:0.30, phoneP:0.55,
   closedThr:0.55, perclosThr:15, yawnJaw:0.55, darkLevel:40,
@@ -539,7 +539,7 @@ async function startSession(fromMini){
   resetDetection(); S.monitoring=true;
   if(!T.running) timerStart();
   if(MINI) attachVideoToMini();
-  if(!PREF.calib && CFG.allowCalibrate) toast('Tip: run “Calibrate (20s)” once for best accuracy.',4500);
+  if(!PREF.calib && CFG.allowCalibrate && !S.calibAsked){ S.calibAsked=true; setTimeout(()=>{ if(S.monitoring && !PREF.calib) openCalib(); }, 1500); }
   render();
 }
 function pauseMonitoring(){
@@ -1147,7 +1147,7 @@ $('#btnLockApp').onclick=async()=>{
 };
 if(WEB && !CFG.remoteUrl){ DEF.remoteUrl='config.json'; rebuildCfg(); }
 setTimeout(()=>fetchRemote(false), WEB?50:3000); setInterval(()=>fetchRemote(false),30*60000);
-if(WEB && 'serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{}); }   // offline after first visit + installable app
+if(WEB && 'serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{}); }   // offline after first visit + installable app
 
 /* ======================= Wiring ======================= */
 function bindTimerInputs(){
