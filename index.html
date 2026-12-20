@@ -165,7 +165,7 @@ th{color:var(--mut);font-weight:600}
     <div><h1>Study Saathi</h1><small>Your offline AI study partner</small></div>
   </div>
   <span class="pill"><span class="dot"></span><span id="statusTxt">READY</span></span>
-  <span class="engine" id="engineTxt">AI engine: loading…</span> <span class="tag">v2.9</span>
+  <span class="engine" id="engineTxt">AI engine: loading…</span> <span class="tag">v3.0</span>
   <span class="spacer"></span>
   <span class="tag" id="todayTag">Today: 0m focused</span>
   <button id="btnPop" title="Small floating window that stays on top of other apps">⧉ Floating Bubble</button>
@@ -199,7 +199,7 @@ th{color:var(--mut);font-weight:600}
     <section class="card">
       <details><summary style="cursor:pointer;font-weight:700;color:var(--mut);text-transform:uppercase;letter-spacing:1px;font-size:13px">What Study Saathi checks</summary>
       <div class="note" style="font-size:13px;line-height:1.6;color:var(--txt)">
-      <p><b>📱 Phone</b> — a phone, tablet or remote in your hand or held up in front of you, <i>and</i> your head or eyes turned toward it; or a hand held at your ear (call). A phone lying on the desk does not count. Alert after 5 s.</p>
+      <p><b>📱 Phone</b> — only when the camera actually <i>sees</i> a phone (or tablet/remote) in your hand or in front of you, <i>and</i> you are holding it or looking at it. No phone visible → never a phone alert. A phone lying on the desk does not count. Alert after 5 s.</p>
       <p><b>😴 Sleep</b> — eyes closed continuously (eyelid score + eye-opening ratio, checked against your own calibration), or head resting down on the desk. A normal blink (under half a second) is ignored. Alert after 5 s. A softer “Drowsy” warning appears if your eyes are closed more than 15% of a minute, or after 3 yawns / 2 micro-sleeps in 5 minutes.</p>
       <p><b>🚶 Away</b> — no face, no body and no hands in front of the camera. The timer pauses and restarts when you return. Alert after 5 s.</p>
       <p><b>👀 Distracted</b> — you are present but your head is turned sideways or up, your eyes look away, you turned your back, or you are playing with something (ball, toy). Looking down at your book is <i>not</i> distraction. Alert after 5 s.</p>
@@ -378,7 +378,7 @@ const DEF = {
   yawDeg:25, pitchUpDeg:15, phoneDownDeg:12, phoneYawDeg:20, gazeOff:0.6, phoneMinScore:0.30, phoneP:0.55,
   closedThr:0.55, perclosThr:15, yawnJaw:0.55, darkLevel:40,
   // categories on/off
-  detectPhone:true, detectHeldPhone:true, detectSleep:true, detectDrowsy:true, detectAway:true, detectLook:true, detectPlay:true, detectTalk:false,
+  detectPhone:true, detectHeldPhone:false, detectSleep:true, detectDrowsy:true, detectAway:true, detectLook:true, detectPlay:true, detectTalk:false,
   // alerts
   sound:true, voice:true, cooldown:20, hold:1,
   // behaviour
@@ -500,7 +500,7 @@ const S = {
   face:false, f:{}, obj:{t:-1e9, phones:[], persons:[], play:[], study:[]}, hands:{t:-1e9, list:[]},
   pose:{yaw:0,pitch:0,init:false}, base:null, baseSamples:[], earHist:[], irisHist:[], lipHist:[],
   closedRun:0, openGap:0, closedEvents:[], microsleeps:[], yawns:[], jawRun:0, yawnLatched:false, perclos:[],
-  phoneP:0, phonePT:-1e9, pHist:[], phoneHist:[], g1Time:0, callTime:0, headDown:0, lastFace:{t:-1e9,dPitch:0,closedRun:0},
+  phoneP:0, phonePT:-1e9, pHist:[], phoneSeen:[], phoneHist:[], g1Time:0, callTime:0, headDown:0, lastFace:{t:-1e9,dPitch:0,closedRun:0},
   talkHist:[], blinkHist:[], earS:[], playTime:0, chestRef:null, chestPos:null, chestN:0, chestT0:0, held:{dark:0,chg:0,blob:0,ok:false}, gadgetHintT:-1e9, faceSeenRun:0, dark:false, lastDarkCheck:0, drowsyLast:-1e9,
   session:null, pausedByAway:false
 };
@@ -694,18 +694,18 @@ function analyze(now, dt){
   let atEar=false;
   if(lm && hands.length){ for(const h of hands){ for(const ep of f.ears){ if(dist(h.pts[0],ep)<0.6*f.faceW || dist(h.pts[5],ep)<0.6*f.faceW) atEar=true; } } }
   S.callTime = atEar ? S.callTime+dt : 0;
-  const callP = S.callTime>=2 ? 0.9 : 0;
+  const callP = (S.callTime>=2 && S.phoneSeen.length) ? 0.9 : 0;
   if(callP>0){ S.phoneP=callP; S.phonePT=now; S.phoneWhy='on a call'; S.pHist.push([now,callP]); }
   // evidence memory: best phone-use score in the last 2 s (detector often misses a frame or two)
-  while(S.pHist.length && now-S.pHist[0][0]>2000) S.pHist.shift();
+  while(S.pHist.length && now-S.pHist[0][0]>Math.max(2000, 2.5*(S.objGap||0))) S.pHist.shift();
   let pBest = S.pHist.reduce((m,a)=>Math.max(m,a[1]),0);
   let phoneCond = CFG.detectPhone && pBest>=CFG.phoneP;
-  const phoneInHand = CFG.detectPhone && ((now-S.phonePT<1500 && S.phoneH1) || pBest>=CFG.phoneP);
+  const phoneInHand = CFG.detectPhone && S.phoneSeen.length>0 && ((now-S.phonePT<1500 && S.phoneH1) || pBest>=CFG.phoneP);
 
   /* ---------- PHONE (2): something dark held in front of the chest, while looking down at it ----------
      The app remembers what the area below your face looks like while you look at the screen.
      A phone/tablet held in front of you covers that area with a dark rectangle (body/back of the phone). */
-  if(CFG.detectPhone && lm && f.box){
+  if(CFG.detectHeldPhone && CFG.detectPhone && lm && f.box){
     const fw=f.faceW, fh=f.box.h, cx=f.box.x+f.box.w/2, fb=f.box.y+fh;
     const x0=Math.max(0,cx-1.5*fw), x1=Math.min(W,cx+1.5*fw), y0=Math.min(H-1,fb+0.15*fh), y1=Math.min(H,fb+2.6*fh);
     if(y1-y0 > 0.12*H && x1-x0 > 0.15*W){
@@ -736,7 +736,7 @@ function analyze(now, dt){
         for(let i=0;i<288;i++) R0[i]=R0[i]*(1-a)+cur[i]*a; S.chestN++; S.chestPos={cx:P0.cx*(1-a)+cx*a, fw:P0.fw*(1-a)+fw*a}; }
     }
   } else if(!lm) S.held={dark:0,chg:0,blob:0,ok:false};
-  if(CFG.detectHeldPhone && S.held.ok && S.held.blob>=0.15){
+  if(false && CFG.detectHeldPhone && S.held.ok && S.held.blob>=0.15){   // disabled: phone only when the camera actually sees a phone
     // a dark shape alone could be a black T-shirt → it counts ONLY if the AI also saw a phone-like object there recently
     // AND you are looking down at it
     const lookDownAtIt = dPitch>=Math.max(7, 1.5*sp) || (f.lookDown||0)>=0.35;
@@ -747,7 +747,12 @@ function analyze(now, dt){
     }
   }
 
-  pBest = S.pHist.reduce((m,a)=>Math.max(m,a[1]),0); phoneCond = CFG.detectPhone && pBest>=CFG.phoneP;
+  const seenWin = Math.max(3000, 3.5*(S.objGap||0));        // adapts to slow computers
+  while(S.phoneSeen.length && now-S.phoneSeen[0][0]>seenWin) S.phoneSeen.shift();
+  const phoneVisible = S.phoneSeen.length>=2 || S.phoneSeen.some(a=>a[1]>=0.45) || (S.phoneSeen.length && (S.objGap||0)>1200);
+  pBest = phoneVisible ? S.pHist.reduce((m,a)=>Math.max(m,a[1]),0) : 0;
+  phoneCond = CFG.detectPhone && phoneVisible && pBest>=CFG.phoneP;
+  f.phoneVisible = phoneVisible;
 
   /* ---------- AWAY: face → person → hands hierarchy ---------- */
   const awayCond = CFG.detectAway && !lm && !personBox && hands.length===0 && (objOk || !OD);
@@ -883,6 +888,10 @@ function scorePhone(now, W, H){
   let moved=false; if(S.phoneHist.length>1){ let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9; for(const [,x,y] of S.phoneHist){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);} moved = (x1-x0)>0.02*W || (y1-y0)>0.02*H; }
   for(const c of cands){
     const H1 = hands.some(h=>handHolds(h,c.box)); if(H1) h1Any=true;
+    { // phone visible near you (in hand, in front of chest, or held up to view)
+      let near = H1; if(!near && lm && f.box){ const fb=f.box, cx=c.box.x+c.box.w/2, cy=c.box.y+c.box.h/2; near = cy>fb.y+fb.h*0.5 && Math.abs(cx-(fb.x+fb.w/2))<2*fb.w; }
+      if(!near && !lm) near = S.obj.persons.some(p=>overlapFrac(c.box,p.box)>0.5);
+      if(near) S.phoneSeen.push([now, c.sc]); }
     // hands often invisible when gripping a phone: a portrait/moving box over the person counts as "held" (weaker cue)
     const onPerson = S.obj.persons.some(p=>overlapFrac(c.box,p.box)>0.5);
     const heldNoHand = !H1 && !hands.length && onPerson && (c.box.h>=0.9*c.box.w || moved);
@@ -895,13 +904,13 @@ function scorePhone(now, W, H){
     let H3=false; if(lm && f.box){ const fh=f.box.h, cx=c.box.x+c.box.w/2, cy=c.box.y+c.box.h/2, fcx=f.box.x+f.box.w/2; H3 = cy>f.box.y+fh*0.6 && cy<f.box.y+fh*3.2 && Math.abs(cx-fcx)<1.6*f.box.w; }
     let P = 0.4*(H1?1:0) + 0.3*(heldNoHand?1:0) + 0.15*(H2?1:0) + 0.2*(G1?1:0) + 0.1*(G2?1:0) + 0.1*(H3?1:0) + (c.sc>=0.55?0.05:0);
     if(!H1 && hands.some(h=>S.obj.study.some(st=>!st.laptop && handHolds(h,st.box)))) P-=0.3;  // holding a book
-    if(!H1 && lm && !G1 && !G2) P=Math.min(P,0.45);   // no hand & not looking at it → not "using" the phone
+    if(!H1 && lm && !G1 && !G2 && !(H2 && H3)) P=Math.min(P,0.45);   // not in hand, not looked at, not held up in front of you → not "using" it
     if(!hands.length && !lm && H2) P+=0.2;                         // phone held up, face hidden behind it
     if(window.__pd) __pd.push({sc:+c.sc.toFixed(2), asp:+(c.box.h/c.box.w).toFixed(2), bot:+((c.box.y+c.box.h)/H).toFixed(2), onPerson, moved, H1, heldNoHand, H2, H3, G1, G2:!!G2, P:+P.toFixed(2), hands:hands.length});
     if(P>best){ best=P; why = c.n==='cell phone' ? (H1?'phone in hand':'phone held up') : c.n; }
   }
   S.phoneH1=h1Any;
-  if(S.callTime>=2){ best=Math.max(best,0.9); why='on a call'; }
+  if(S.callTime>=2 && cands.length){ best=Math.max(best,0.9); why='on a call'; }
   S.phoneP=best; S.phonePT=now; if(best>0) S.phoneWhy=why; S.pHist.push([now,best]);
 }
 
@@ -1044,7 +1053,7 @@ function render(){
   const bn=$('#banner'); const btxt = a ? msgText(a) : (S.soft ? S.soft.msg : (S.dark&&S.monitoring ? '💡 Too dark — please turn on a light' : ''));
   bn.textContent=btxt; bn.classList.toggle('on',!!btxt); bn.classList.toggle('soft',!a && !!btxt);
   if(S.monitoring && CFG.hud){ const f=S.f;
-    $('#hud').innerHTML = `<div class="c">FPS ${S.fps}</div>` + (S.face ? `<div class="g">Eyes ${f.closed?'CLOSED':'open '+Math.round(clamp((f.earRatio||0),0,1.2)/1.2*100)+'%'} · blink ${(f.blink||0).toFixed(2)}</div><div class="g">PERCLOS ${f.perclos==null?'…':Math.round(f.perclos)+'%'}</div><div class="y">Head turn ${Math.round(Math.abs(f.dYaw||0))}° · ${f.dPitch>0?'down':'up'} ${Math.round(Math.abs(f.dPitch||0))}°${f.reading?' (reading)':''}</div>` : `<div class="r">NO FACE${S.obj.persons.length||S.hands.list.length?' (person here)':''}</div>`) + `<div class="c">Hands ${S.hands.list.length} · Phone ${Math.round(S.phoneP*100)}%</div>` + (baseline()?'':'<div class="y">Learning your posture…</div>');
+    $('#hud').innerHTML = `<div class="c">FPS ${S.fps}</div>` + (S.face ? `<div class="g">Eyes ${f.closed?'CLOSED':'open '+Math.round(clamp((f.earRatio||0),0,1.2)/1.2*100)+'%'} · blink ${(f.blink||0).toFixed(2)}</div><div class="g">PERCLOS ${f.perclos==null?'…':Math.round(f.perclos)+'%'}</div><div class="y">Head turn ${Math.round(Math.abs(f.dYaw||0))}° · ${f.dPitch>0?'down':'up'} ${Math.round(Math.abs(f.dPitch||0))}°${f.reading?' (reading)':''}</div>` : `<div class="r">NO FACE${S.obj.persons.length||S.hands.list.length?' (person here)':''}</div>`) + `<div class="c">Hands ${S.hands.list.length} · Phone ${S.f.phoneVisible?'SEEN '+Math.round(S.phoneP*100)+'%':'not seen'}</div>` + (baseline()?'':'<div class="y">Learning your posture…</div>');
   } else $('#hud').innerHTML='';
   $('#camWrap').classList.toggle('mirror',!!CFG.mirror);
   // timer
@@ -1186,7 +1195,7 @@ const OSCHEMA=[
  ['gazeOff','Eyes-away gaze score (0–1)','n',0.2,0.95,0.05],['phoneMinScore','Phone detector min score','n',0.15,0.8,0.05],['phoneP','Phone-use confidence needed (0–1)','n',0.3,0.95,0.05],
  ['closedThr','Eye-closed score (if not calibrated)','n',0.3,0.9,0.05],['perclosThr','Drowsy: PERCLOS % per minute','n',5,50,1],['yawnJaw','Yawn mouth-open score','n',0.3,0.9,0.05],['darkLevel','Too-dark brightness level (0–255)','n',5,120,1],
  ['g','What to detect'],
- ['detectPhone','Phone / gadget in use','b'],['detectHeldPhone','Phone by shape (dark device in front of chest)','b'],['detectSleep','Sleep (eyes closed, head on desk)','b'],['detectDrowsy','Drowsiness warning (PERCLOS, yawns)','b'],['detectAway','Away from seat','b'],['detectLook','Looking away','b'],['detectPlay','Playing with objects (ball, toys)','b'],['detectTalk','Talking (off = reading aloud allowed)','b'],
+ ['detectPhone','Phone / gadget in use','b'],['detectSleep','Sleep (eyes closed, head on desk)','b'],['detectDrowsy','Drowsiness warning (PERCLOS, yawns)','b'],['detectAway','Away from seat','b'],['detectLook','Looking away','b'],['detectPlay','Playing with objects (ball, toys)','b'],['detectTalk','Talking (off = reading aloud allowed)','b'],
  ['g','Alerts & behaviour'],
  ['sound','Alarm sound','b'],['voice','Voice warning','b'],['cooldown','Same alert counted again only after (s)','n',0,300,1],['hold','Keep alert on screen at least (s)','n',0,15,1],
  ['autoPause','Pause timer when away','b'],['quietBreaks','No alerts in Pomodoro breaks','b'],['timerBeep','Beep when timer ends','b'],['autoNext','Auto-start next Pomodoro phase','b'],
