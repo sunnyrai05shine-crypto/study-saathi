@@ -165,7 +165,7 @@ th{color:var(--mut);font-weight:600}
     <div><h1>Study Saathi</h1><small>Your offline AI study partner</small></div>
   </div>
   <span class="pill"><span class="dot"></span><span id="statusTxt">READY</span></span>
-  <span class="engine" id="engineTxt">AI engine: loading…</span> <span class="tag">v2.4</span>
+  <span class="engine" id="engineTxt">AI engine: loading…</span> <span class="tag">v2.5</span>
   <span class="spacer"></span>
   <span class="tag" id="todayTag">Today: 0m focused</span>
   <button id="btnPop" title="Small floating window that stays on top of other apps">⧉ Floating Bubble</button>
@@ -380,7 +380,7 @@ const DEF = {
   // categories on/off
   detectPhone:true, detectSleep:true, detectDrowsy:true, detectAway:true, detectLook:true, detectPlay:true, detectTalk:false,
   // alerts
-  sound:true, voice:true, cooldown:20, hold:3,
+  sound:true, voice:true, cooldown:20, hold:1,
   // behaviour
   autoPause:true, quietBreaks:true, timerBeep:true, autoNext:true, miniCam:true, mirror:true, hud:true,
   // default timer
@@ -533,7 +533,7 @@ const video=$('#video'), overlay=$('#overlay'), octx=overlay.getContext('2d');
 const frameCan=document.createElement('canvas'); const fctx=frameCan.getContext('2d',{willReadFrequently:true}); // main-realm frame source (video may live in the floating window)
 const darkCan=document.createElement('canvas'); darkCan.width=32; darkCan.height=24; const dctx=darkCan.getContext('2d',{willReadFrequently:true});
 async function startCamera(){
-  const c={width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30},facingMode:'user'};   // sharper eyes for landmarking
+  const c={width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30},facingMode:'user'};   // best quality the camera offers (sharper eyes)
   if(CFG.allowCamera && PREF.cameraId) c.deviceId={exact:PREF.cameraId};
   try{ S.stream=await navigator.mediaDevices.getUserMedia({video:c,audio:false}); }
   catch(e){ if(PREF.cameraId){ PREF.cameraId=''; savePref(); S.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false}); } else throw e; }
@@ -595,7 +595,7 @@ function updateBaseline(dt, focused){
   if(!b){ // auto-baseline from first ~12 s of face frames (or calibration)
     if(PREF.calib){ S.base={yaw:PREF.calib.yaw, pitch:PREF.calib.pitch, sy:PREF.calib.sy, sp:PREF.calib.sp, readPitch:PREF.calib.readPitch}; return; }
     S.baseSamples.push([S.pose.yaw,S.pose.pitch,performance.now()]);
-    if(S.baseSamples.length>=30 && performance.now()-S.baseSamples[0][2]>=10000){ const ys=S.baseSamples.map(a=>a[0]), ps=S.baseSamples.map(a=>a[1]); const my=median(ys), mp=median(ps);
+    if(S.baseSamples.length>=15 && performance.now()-S.baseSamples[0][2]>=8000){ const ys=S.baseSamples.map(a=>a[0]), ps=S.baseSamples.map(a=>a[1]); const my=median(ys), mp=median(ps);
       S.base={yaw:my, pitch:mp, sy:Math.max(4,mad(ys,my)), sp:Math.max(4,mad(ps,mp)), readPitch:null}; }
     return;
   }
@@ -605,12 +605,12 @@ function updateBaseline(dt, focused){
 /* ======================= Main analysis (every frame) ======================= */
 function analyze(now, dt){
   const vw0=video.videoWidth, vh0=video.videoHeight; if(!vw0) return;
-  const sc0=Math.min(1, 960/vw0), W=Math.round(vw0*sc0), H=Math.round(vh0*sc0);   // process at ≤960 px wide
+  const sc0=Math.min(1, 1280/vw0), W=Math.round(vw0*sc0), H=Math.round(vh0*sc0);   // process at ≤1280 px wide
   if(frameCan.width!==W||frameCan.height!==H){ frameCan.width=W; frameCan.height=H; }
-  try{ fctx.drawImage(video,0,0,W,H); }catch(e){ return; }
+  try{ fctx.filter = S.lum!=null && S.lum<95 ? `brightness(${Math.min(1.8, 110/Math.max(25,S.lum)).toFixed(2)}) contrast(1.12)` : 'none'; fctx.drawImage(video,0,0,W,H); fctx.filter='none'; }catch(e){ return; }   // dim room → brighten for the AI
   const SRC=frameCan; S.frame++;
   // --- lighting check (once per second)
-  if(now-S.lastDarkCheck>1000){ S.lastDarkCheck=now; try{ dctx.drawImage(frameCan,0,0,32,24); const d=dctx.getImageData(0,0,32,24).data; let s=0; for(let i=0;i<d.length;i+=4) s+=0.299*d[i]+0.587*d[i+1]+0.114*d[i+2]; S.dark = s/(d.length/4) < CFG.darkLevel; }catch(e){ S.dark=false; } }
+  if(now-S.lastDarkCheck>1000){ S.lastDarkCheck=now; try{ dctx.drawImage(video,0,0,32,24); const d=dctx.getImageData(0,0,32,24).data; let s=0; for(let i=0;i<d.length;i+=4) s+=0.299*d[i]+0.587*d[i+1]+0.114*d[i+2]; S.lum = s/(d.length/4); S.dark = S.lum < CFG.darkLevel*0.6; }catch(e){ S.dark=false; } }
   // --- face
   const fr=FL.detectForVideo(SRC, now); const lm=fr.faceLandmarks&&fr.faceLandmarks[0];
   const f={}; S.face=!!lm;
@@ -618,7 +618,9 @@ function analyze(now, dt){
   const slow = S.fps && S.fps<9; const every = slow?4:3;
   if(OD && S.frame%every===0) runObjects(SRC, now, W, H);
   if(HL && S.frame%every===1) runHands(SRC, now, W, H);
-  const objOk = now-S.obj.t < 1000, handsOk = now-S.hands.t < 1000;
+  // results stay valid for ~2 detector cycles (keeps working on slow laptops too)
+  const objWin = Math.max(1000, 2.2*(S.objGap||0)), handWin = Math.max(1000, 2.2*(S.handGap||0));
+  const objOk = now-S.obj.t < objWin, handsOk = now-S.hands.t < handWin;
   const hands = handsOk ? S.hands.list : [];
   const personBox = objOk && S.obj.persons.length>0;
   const present = S.face || personBox || hands.length>0;
@@ -750,6 +752,18 @@ function analyze(now, dt){
   S.lim.look = dLim; S.why.look = S.playTime>0 ? 'playing with something' : (talkSec>=CFG.talkSec ? 'talking' : lookWhy);
   S.lookKind = S.playTime>0 ? 'play' : (talkSec>=CFG.talkSec ? 'talk' : 'look');
 
+  /* ---------- back & looking at the screen → clear everything instantly ---------- */
+  const facingScreen = lm && !closed && Math.abs(dYaw) < Math.max(12, 0.5*CFG.yawDeg) && -dPitch < CFG.pitchUpDeg*0.6 && (f.gazeH||0) < 0.45;
+  S.lookAtRun = facingScreen ? (S.lookAtRun||0)+dt : 0;
+  f.facing = facingScreen;
+  if(S.lookAtRun >= 0.7){
+    S.E.away=0; S.E.look=0; if(!playCond) S.playTime=0; S.headDown=0;
+    if(pBest < 0.3) S.E.phone=0;
+    for(const k of ['away','look']) if(S.active[k]) endAlert(k, now);
+    if(S.active.phone && pBest < 0.3) endAlert('phone', now);
+    if(S.active.sleep && S.closedRun===0) endAlert('sleep', now);
+  }
+
   /* ---------- alerts with hold & cooldown ---------- */
   for(const k of CATS){
     const ready = S.E[k] >= S.lim[k];
@@ -780,6 +794,7 @@ function analyze(now, dt){
 }
 
 function runObjects(SRC, now, W, H){
+  if(S.obj.t>0) S.objGap = S.objGap ? S.objGap*0.7+(now-S.obj.t)*0.3 : now-S.obj.t;
   const r=OD.detectForVideo(SRC, now); const o={t:now, phones:[], persons:[], play:[], study:[]};
   for(const d of r.detections||[]){ const c=d.categories&&d.categories[0]; if(!c) continue; const b=d.boundingBox; const box={x:b.originX,y:b.originY,w:b.width,h:b.height};
     const n=c.categoryName, sc=c.score;
@@ -794,13 +809,14 @@ function runObjects(SRC, now, W, H){
   S.obj=o; scorePhone(now, W, H);
 }
 function runHands(SRC, now, W, H){
+  if(S.hands.t>0) S.handGap = S.handGap ? S.handGap*0.7+(now-S.hands.t)*0.3 : now-S.hands.t;
   const r=HL.detectForVideo(SRC, now); const list=[];
   for(const h of r.landmarks||[]){ const pts=h.map(p=>[p.x*W,p.y*H]); list.push({pts, box:boxOfPts(pts)}); }
   S.hands={t:now, list};
 }
 function scorePhone(now, W, H){
   if(!CFG.detectPhone){ S.phoneP=0; return; }
-  const hands = now-S.hands.t<1000 ? S.hands.list : [];
+  const hands = now-S.hands.t<Math.max(1000,2.2*(S.handGap||0)) ? S.hands.list : [];
   const f=S.f, lm=S.face; let best=0, why='', h1Any=false;
   const cands = S.obj.phones.slice();
   // a laptop/tablet HELD in hands and small counts as a gadget; an open laptop on the desk is the study device
